@@ -123,6 +123,7 @@ class KrokoController:
         self._music_lock = asyncio.Lock()
         self._display_lock = asyncio.Lock()
         self._pixel_lock = asyncio.Lock()
+        self._servo_lock = asyncio.Lock()
 
         self._running = False
 
@@ -355,22 +356,25 @@ class KrokoController:
             self.display.getbuffer(self.image)
             self.display.ShowImage()
 
+    def _write_servo_position(self) -> None:
+        tick = self.min_tick + (self.servo_array[self._set_servo_pos] * (self.max_tick - self.min_tick) // 180)
+        self.servo.duty_cycle = tick << 4
+
     async def set_servo_pos(self, pos: int | None = None) -> None:
-        if self.servo is None:
-            return
-        if pos == -1:
-            self.servo.duty_cycle = int(self.min_tick + 0.2 * (self.max_tick - self.min_tick)) << 4
-            return
-        if pos is None:
-            tick = self.min_tick + (self.servo_array[self._set_servo_pos] * (self.max_tick - self.min_tick) // 180)
-            self.servo.duty_cycle = tick << 4
-        else:
-            self._set_servo_pos = pos
-            await self.set_servo_pos()
+        async with self._servo_lock:
+            if self.servo is None:
+                return
+            if pos == -1:
+                self.servo.duty_cycle = int(self.min_tick + 0.2 * (self.max_tick - self.min_tick)) << 4
+                return
+            if pos is not None:
+                self._set_servo_pos = pos
+            self._write_servo_position()
+        if pos is not None:
             await asyncio.sleep(0.01)
 
     async def drive_servo_rounds(self, n_rounds: int) -> None:
-        for i in range(n_rounds * self.servo_base_len):
+        for _ in range(n_rounds * self.servo_base_len):
             self._set_servo_pos = (self._set_servo_pos + 1) % self.servo_base_len
             await self.set_servo_pos()
             await asyncio.sleep(0.012)
