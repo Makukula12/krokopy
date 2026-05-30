@@ -173,7 +173,7 @@ class KrokoController:
             self.pca.frequency = self.servo_freq
             self.servo = self.pca.channels[0]
         except (OSError, ValueError):
-            logger.info("Servo motor could not be connected.")
+            logger.error("Servo motor could not be connected.")
             self.pca = None
             self.servo = None
 
@@ -181,6 +181,8 @@ class KrokoController:
         self.camera_task = asyncio.create_task(self.camera.initialize())
         await set_volume_async(self.speaker_volume)
         await self.set_servo_pos()
+        if await self.read_adc_ch1_percentage() == 0.0:
+            logger.error("Initial ADC value is 0. Potential connection problem.")
         if skip_long_init:
             await self.camera_task
             return
@@ -297,7 +299,6 @@ class KrokoController:
                 raw -= 0x1000
             return 100 * raw / 2**11
         except OSError:
-            logger.info("OSError in ADC read, returning 0.")
             return 0.0
 
     async def get_song_from_adc(self, adc_value) -> Path | str:

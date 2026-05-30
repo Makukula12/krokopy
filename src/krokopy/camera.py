@@ -34,12 +34,12 @@ class AsyncCamera:
                 await asyncio.to_thread(self.picam2.start)
                 self.running = True
 
-    async def capture_image(self, filename: str | None = None) -> str:
+    async def capture_image(self, filename: str | None = None) -> str | None:
         """Capture an image asynchronously."""
         async with self._lock:
             if not self.running:
-                error_message = "Camera not initialized"
-                raise RuntimeError(error_message)
+                logger.error("Camera not initialized, image could not be captured.")
+                return None
 
             filename: str = filename or f"/home/techo/images/image_{int(time.time())}.jpg"
             frame = await asyncio.to_thread(self.picam2.capture_array)
