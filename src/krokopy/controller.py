@@ -348,7 +348,7 @@ class KrokoController:
         ----------
         text : list[str]
             Text to write.
-        rows : list[str]
+        rows : list[int]
             Which rows to write the text to. Need one row per text string.
         prepend : str
             Text to prepend to provided text, for example for centering. (Default: "   ")
