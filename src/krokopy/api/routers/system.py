@@ -9,7 +9,8 @@ router = APIRouter(prefix="/system", tags=["system"])
 
 
 @router.post("/test")
-async def test_api(controller: Annotated[KrokoController, Depends(get_controller)]):
+async def test_api(controller: Annotated[KrokoController, Depends(get_controller)]) -> dict[str, str]:
+    """Test API functionality."""
     await controller.test_api()
 
     return {
