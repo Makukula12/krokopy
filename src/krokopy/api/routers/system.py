@@ -8,12 +8,15 @@ from krokopy.controller import KrokoController
 router = APIRouter(prefix="/system", tags=["system"])
 
 
-@router.post("/test")
-async def test_api(controller: Annotated[KrokoController, Depends(get_controller)]) -> dict[str, str]:
+@router.get("/test-get")
+async def test_get_request(controller: Annotated[KrokoController, Depends(get_controller)]) -> dict[str, str]:
     """Test API functionality."""
     await controller.test_api()
+    return {"status": "ok", "message": "request handled"}
 
-    return {
-        "status": "ok",
-        "message": "request handled",
-    }
+
+@router.post("/test-post")
+async def test_post_request(controller: Annotated[KrokoController, Depends(get_controller)]) -> dict[str, str]:
+    """Test API functionality."""
+    await controller.test_api()
+    return {"status": "ok", "message": "request handled"}
