@@ -192,18 +192,15 @@ class KrokoController:
 
     async def fade_in_neopixels(self, max_val: int = 255, *, bowtie: bool = False) -> None:
         colors = np.zeros((self.n_pixels, 4), dtype=int)
-        try:
-            n = 0
-            while colors[0, 3] < max_val:
-                if bowtie:
-                    colors += 1
-                else:
-                    colors[:self.n_eyes, n] += 1
-                await self.set_pixels(colors)
-                await asyncio.sleep(0.01)
-                n = (n + 1) % 4
-        except asyncio.CancelledError:
-            raise
+        n = 0
+        while colors[0, 3] < max_val:
+            if bowtie:
+                colors += 1
+            else:
+                colors[: self.n_eyes, n] += 1
+            await self.set_pixels(colors)
+            await asyncio.sleep(0.01)
+            n = (n + 1) % 4
 
     async def _windows_fade_in(self) -> None:
         task = asyncio.create_task(self.fade_in_neopixels())
