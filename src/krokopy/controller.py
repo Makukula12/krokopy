@@ -811,5 +811,6 @@ class KrokoController:
                 self.pixels.show()
             await asyncio.sleep(wait)
 
-    async def test_api(self):
-        print("API request received")
+    async def test_api(self) -> None:
+        """Simple test function for API."""
+        logger.info("API request received")
