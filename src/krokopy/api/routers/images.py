@@ -10,6 +10,15 @@ router = APIRouter(prefix="/images", tags=["images"])
 async def get_latest_image() -> Response:
     """Get the latest image."""
     image_path = kroko_utils.get_latest_image()
-    if not image_path.exists():
+    if image_path is None:
+        raise HTTPException(status_code=404, detail="No image found")
+    return FileResponse(image_path, media_type="image/jpeg")
+
+
+@router.get("/random", response_class=FileResponse)
+async def get_random_image() -> Response:
+    """Get the latest image."""
+    image_path = kroko_utils.get_random_image()
+    if image_path is None:
         raise HTTPException(status_code=404, detail="No image found")
     return FileResponse(image_path, media_type="image/jpeg")

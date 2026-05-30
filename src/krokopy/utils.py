@@ -1,3 +1,4 @@
+import random
 from pathlib import Path
 
 
@@ -11,9 +12,17 @@ def get_all_images() -> list[Path]:
     )
 
 
-def get_latest_image() -> Path:
-    """Get the path of the latest image."""
+def get_latest_image() -> Path | None:
+    """Get the path of the latest image, or None if no file is found."""
     all_images = get_all_images()
     if not all_images:
-        raise FileNotFoundError
+        return None
     return all_images[0]
+
+
+def get_random_image() -> Path | None:
+    """Get the path of a random image, or None if no file is found."""
+    all_images = get_all_images()
+    if not all_images:
+        return None
+    return random.choice(all_images)  # noqa: S311
