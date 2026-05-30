@@ -127,9 +127,9 @@ class KrokoController:
 
         self._running = False
 
-    async def startup(self) -> None:
+    async def startup(self, *, skip_long_init: bool = False) -> None:
         """Start up the program using the full init sequence (Windows boot, Mario, etc.)."""
-        await self._init_sequence()
+        await self._init_sequence(skip_long_init=skip_long_init)
 
     async def shutdown(self) -> None:
         """Try to clean up on shutdown, including turning of LEDs and camera, clearing display and resetting servo."""
@@ -172,15 +172,18 @@ class KrokoController:
             self.pca = PCA9685(busio.I2C(board.SCL, board.SDA))
             self.pca.frequency = self.servo_freq
             self.servo = self.pca.channels[0]
-        except Exception as e:
-            logger.exception("%s: %s", type(e).__name__, e)
+        except (OSError, ValueError):
+            logger.info("Servo motor could not be connected.")
             self.pca = None
             self.servo = None
 
-    async def _init_sequence(self) -> None:
+    async def _init_sequence(self, *, skip_long_init: bool) -> None:
         self.camera_task = asyncio.create_task(self.camera.initialize())
         await set_volume_async(self.speaker_volume)
         await self.set_servo_pos()
+        if skip_long_init:
+            await self.camera_task
+            return
 
         await self._windows_fade_in()
         await self.set_pixels(np.zeros((self.n_pixels, 4), dtype=int))
@@ -274,24 +277,28 @@ class KrokoController:
 
     async def read_adc_ch1_percentage(self) -> float:
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(
-            None,
-            self.smbus.write_byte,
-            self.adc_address,
-            self.config_12bit_ch1,
-        )
-        await asyncio.sleep(0.02)
-        data = await loop.run_in_executor(
-            None,
-            self.smbus.read_i2c_block_data,
-            self.adc_address,
-            0,
-            3,
-        )
-        raw = (data[0] << 8) | data[1]
-        if raw >= 0x800:
-            raw -= 0x1000
-        return 100 * raw / 2**11
+        try:
+            await loop.run_in_executor(
+                None,
+                self.smbus.write_byte,
+                self.adc_address,
+                self.config_12bit_ch1,
+            )
+            await asyncio.sleep(0.02)
+            data = await loop.run_in_executor(
+                None,
+                self.smbus.read_i2c_block_data,
+                self.adc_address,
+                0,
+                3,
+            )
+            raw = (data[0] << 8) | data[1]
+            if raw >= 0x800:
+                raw -= 0x1000
+            return 100 * raw / 2**11
+        except OSError:
+            logger.info("OSError in ADC read, returning 0.")
+            return 0.0
 
     async def get_song_from_adc(self, adc_value) -> Path | str:
         adc_value = np.clip(adc_value, 0, 100)
