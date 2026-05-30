@@ -120,6 +120,10 @@ class KrokoController:
         self._setup_display()
         self._setup_servo()
 
+        self._music_lock = asyncio.Lock()
+        self._display_lock = asyncio.Lock()
+        self._pixel_lock = asyncio.Lock()
+
         self._running = False
 
     async def startup(self) -> None:
@@ -299,9 +303,10 @@ class KrokoController:
     async def set_pixels(self, colors: np.ndarray) -> None:
         """Set the NeoPixels to the provided RGBW colors."""
         colors = np.clip(colors, 0, 255).astype(int)
-        for i, color in enumerate(colors):
-            self.pixels[i] = tuple([int(c) for c in color])
-        self.pixels.show()
+        async with self._pixel_lock:
+            for i, color in enumerate(colors):
+                self.pixels[i] = tuple([int(c) for c in color])
+            self.pixels.show()
 
     async def write_line_to_display(self, text: str, row: int = 0, prepend: str = "   ") -> None:
         """
@@ -316,14 +321,15 @@ class KrokoController:
         prepend : str
             Text to prepend to provided text, for example for centering. (Default: "   ")
         """
-        self.draw.rectangle(
-            (0, 0, self.display.width, self.display.height),
-            outline=0,
-            fill=0,
-        )
-        self.draw.text((0, 6 * row), prepend + text, font=self.font, fill=255)
-        self.display.getbuffer(self.image)
-        self.display.ShowImage()
+        async with self._display_lock:
+            self.draw.rectangle(
+                (0, 0, self.display.width, self.display.height),
+                outline=0,
+                fill=0,
+            )
+            self.draw.text((0, 6 * row), prepend + text, font=self.font, fill=255)
+            self.display.getbuffer(self.image)
+            self.display.ShowImage()
 
     async def write_multi_to_display(self, text: list[str], rows: list[int], prepend: str = "   ") -> None:
         """
@@ -338,15 +344,16 @@ class KrokoController:
         prepend : str
             Text to prepend to provided text, for example for centering. (Default: "   ")
         """
-        self.draw.rectangle(
-            (0, 0, self.display.width, self.display.height),
-            outline=0,
-            fill=0,
-        )
-        for t, r in zip(text, rows, strict=True):
-            self.draw.text((0, 6 * r), prepend + t, font=self.font, fill=255)
-        self.display.getbuffer(self.image)
-        self.display.ShowImage()
+        async with self._display_lock:
+            self.draw.rectangle(
+                (0, 0, self.display.width, self.display.height),
+                outline=0,
+                fill=0,
+            )
+            for t, r in zip(text, rows, strict=True):
+                self.draw.text((0, 6 * r), prepend + t, font=self.font, fill=255)
+            self.display.getbuffer(self.image)
+            self.display.ShowImage()
 
     async def set_servo_pos(self, pos: int | None = None) -> None:
         if self.servo is None:
@@ -393,26 +400,27 @@ class KrokoController:
             await asyncio.sleep(0.01)
 
     async def _handle_button1(self) -> None:
-        if self._mp3_process and self._mp3_process.returncode is None:
-            self._mp3_process.terminate()
-            await self._mp3_process.wait()
-        elif isinstance(self.current_song, Path):
-            self._pixel_task = asyncio.create_task(self.lights_for_music(self.current_song.stem))
-            self._mp3_process = await asyncio.create_subprocess_exec(
-                "mpg123",
-                str(self.current_song),
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            await self.write_multi_to_display(["Now playing:", self.current_song.stem], [1, 3])
-            await self._mp3_process.wait()
-            if not self._pixel_task.done():
-                self._pixel_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await self._pixel_task
-            await self.set_pixels(16 * np.ones((self.n_pixels, 4), dtype=int))
-        else:
-            await self.take_picture()
+        async with self._music_lock:
+            if self._mp3_process and self._mp3_process.returncode is None:
+                self._mp3_process.terminate()
+                await self._mp3_process.wait()
+            elif isinstance(self.current_song, Path):
+                self._pixel_task = asyncio.create_task(self.lights_for_music(self.current_song.stem))
+                self._mp3_process = await asyncio.create_subprocess_exec(
+                    "mpg123",
+                    str(self.current_song),
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                await self.write_multi_to_display(["Now playing:", self.current_song.stem], [1, 3])
+                await self._mp3_process.wait()
+                if not self._pixel_task.done():
+                    self._pixel_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await self._pixel_task
+                await self.set_pixels(16 * np.ones((self.n_pixels, 4), dtype=int))
+            else:
+                await self.take_picture()
 
     async def take_picture(self) -> None:
         if not self.camera.running:
@@ -468,10 +476,10 @@ class KrokoController:
 
                 colors = np.stack((r, g, b), axis=1).astype(np.float32)
                 colors = colors.astype(np.uint8)
-                for i in range(self.n_pixels):
-                    self.pixels[i] = tuple(colors[i])
-
-                self.pixels.show()
+                async with self._pixel_lock:
+                    for i in range(self.n_pixels):
+                        self.pixels[i] = tuple(colors[i])
+                    self.pixels.show()
                 await asyncio.sleep(wait)
 
     async def rainbow_cycle1(self, wait: float = 0.01, beat: float = 0.0) -> None:
@@ -479,12 +487,13 @@ class KrokoController:
         n = 0
         while True:
             for color in range(255):
-                for pixel in range(self.n_pixels):
-                    pixel_index = (pixel * 256 // self.n_pixels) + color * 5
-                    self.pixels[pixel] = colorwheel(pixel_index & 255)
-                    if beat and n:
-                        self.pixels[pixel] = 0
-                self.pixels.show()
+                async with self._pixel_lock:
+                    for pixel in range(self.n_pixels):
+                        pixel_index = (pixel * 256 // self.n_pixels) + color * 5
+                        self.pixels[pixel] = colorwheel(pixel_index & 255)
+                        if beat and n:
+                            self.pixels[pixel] = 0
+                    self.pixels.show()
                 if beat and time.time() - t0 >= beat:
                     n = 1 - n
                     t0 = time.time()
@@ -555,11 +564,12 @@ class KrokoController:
             wave = (np.sin(2 * np.pi * t / period) + 1) / 2
             brightness = 0.1 + 0.9 * wave
             color = (base_color * brightness).astype(np.uint8)
-            for i in range(self.n_eyes):
-                self.pixels[i] = tuple(color)
-            for i in range(self.n_bowtie):
-                self.pixels[self.n_eyes + i] = bowtie[i] * (i % 2 == n)
-            self.pixels.show()
+            async with self._pixel_lock:
+                for i in range(self.n_eyes):
+                    self.pixels[i] = tuple(color)
+                for i in range(self.n_bowtie):
+                    self.pixels[self.n_eyes + i] = bowtie[i] * (i % 2 == n)
+                self.pixels.show()
             if time.perf_counter() - t0 >= period / 4:
                 n = 1 - n
                 t0 = time.perf_counter()
@@ -587,11 +597,12 @@ class KrokoController:
             rgb = rgb.clip(0, 255).astype(np.uint8)
             white = white.clip(0, 255).astype(np.uint8)
 
-            for i in range(self.n_pixels):
-                r, g, b = rgb[i]
-                w = white[i]
-                self.pixels[i] = (int(r), int(g), int(b), int(w))
-            self.pixels.show()
+            async with self._pixel_lock:
+                for i in range(self.n_pixels):
+                    r, g, b = rgb[i]
+                    w = white[i]
+                    self.pixels[i] = (int(r), int(g), int(b), int(w))
+                self.pixels.show()
             await asyncio.sleep(wait)
 
     async def _disco_lightshow(self, wait: float = 0.01, period: float = 1.1, bpm: float = 108.0) -> None:
@@ -620,12 +631,12 @@ class KrokoController:
             rgb = np.clip(rgb, 0, 255).astype(np.uint8)
             white = np.clip(white, 0, 255).astype(np.uint8)
 
-            for i in range(self.n_pixels):
-                r, g, b = rgb[i]
-                w = white[i]
-                self.pixels[i] = (int(r), int(g), int(b), int(w))
-
-            self.pixels.show()
+            async with self._pixel_lock:
+                for i in range(self.n_pixels):
+                    r, g, b = rgb[i]
+                    w = white[i]
+                    self.pixels[i] = (int(r), int(g), int(b), int(w))
+                self.pixels.show()
             await asyncio.sleep(wait)
 
     async def _snap1(self) -> None:
@@ -659,12 +670,12 @@ class KrokoController:
             rgb = np.clip(rgb, 0, 255).astype(np.uint8)
             white = np.clip(white, 0, 255).astype(np.uint8)
 
-            for i in range(self.n_pixels):
-                r, g, b = rgb[i]
-                w = white[i]
-                self.pixels[i] = (int(r), int(g), int(b), int(w))
-
-            self.pixels.show()
+            async with self._pixel_lock:
+                for i in range(self.n_pixels):
+                    r, g, b = rgb[i]
+                    w = white[i]
+                    self.pixels[i] = (int(r), int(g), int(b), int(w))
+                self.pixels.show()
             await asyncio.sleep(wait)
 
     async def _super_mario_lightshow(self, wait: float = 0.02, bpm: float = 160.0) -> None:
@@ -693,11 +704,12 @@ class KrokoController:
             rgb = rgb.astype(np.uint8)
             white = white.astype(np.uint8)
 
-            for i in range(self.n_pixels):
-                r, g, b = rgb[i]
-                w = white[i]
-                self.pixels[i] = (int(r), int(g), int(b), int(w))
-            self.pixels.show()
+            async with self._pixel_lock:
+                for i in range(self.n_pixels):
+                    r, g, b = rgb[i]
+                    w = white[i]
+                    self.pixels[i] = (int(r), int(g), int(b), int(w))
+                self.pixels.show()
             await asyncio.sleep(wait)
 
     async def _pinky_lightshow(self, wait: float = 0.02, period: float = 2.0) -> None:
@@ -734,11 +746,12 @@ class KrokoController:
             rgb -= white[:, None]
             rgb = np.clip(rgb, 0, 255).astype(np.uint8)
             white = np.clip(white, 0, 255).astype(np.uint8)
-            for i in range(self.n_pixels):
-                r, g, b = rgb[i]
-                w = white[i]
-                self.pixels[i] = (int(r), int(g), int(b), int(w))
-            self.pixels.show()
+            async with self._pixel_lock:
+                for i in range(self.n_pixels):
+                    r, g, b = rgb[i]
+                    w = white[i]
+                    self.pixels[i] = (int(r), int(g), int(b), int(w))
+                self.pixels.show()
             await asyncio.sleep(wait)
 
     async def _cantina_lightshow(self, wait: float = 0.02, period: float = 1.0) -> None:
@@ -755,32 +768,33 @@ class KrokoController:
             start_idx += length
         while True:
             t = time.perf_counter() - start
-            for start_idx, length, palette in segment_info:
-                indices = np.arange(length)
-                # ---- Smooth oscillation between palette colors ----
-                n_colors = palette.shape[0]
-                color_phase = (np.sin(2 * np.pi * t / period + indices * 0.2) + 1) / 2  # 0 → 1
-                # Interpolate between adjacent colors in the palette
-                color_idx = (color_phase * (n_colors - 1)).astype(int)
-                next_idx = (color_idx + 1) % n_colors
-                mix = (color_phase * (n_colors - 1)) % 1  # fractional part for interpolation
-                rgb = palette[color_idx] * (1 - mix)[:, None] + palette[next_idx] * mix[:, None]
-                # ---- Modulate brightness along wave ----
-                wave = (np.sin(2 * np.pi * t / period + indices * 0.5) + 1) / 2
-                rgb *= 0.3 + 0.7 * wave[:, None]
-                # ---- Random staccato pops (solo notes) ----
-                pops = np.random.rand(length) < 0.1
-                rgb[pops] += 80
-                # ---- White channel for ambient pop ----
-                white = np.min(rgb, axis=1) * 0.3
-                rgb -= white[:, None]
-                # ---- Clip & convert ----
-                rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-                white = np.clip(white, 0, 255).astype(np.uint8)
-                # ---- Update pixels ----
-                for i in range(length):
-                    r, g, b = rgb[i]
-                    w = white[i]
-                    self.pixels[start_idx + i] = (int(r), int(g), int(b), int(w))
-            self.pixels.show()
+            async with self._pixel_lock:
+                for start_idx, length, palette in segment_info:
+                    indices = np.arange(length)
+                    # ---- Smooth oscillation between palette colors ----
+                    n_colors = palette.shape[0]
+                    color_phase = (np.sin(2 * np.pi * t / period + indices * 0.2) + 1) / 2  # 0 → 1
+                    # Interpolate between adjacent colors in the palette
+                    color_idx = (color_phase * (n_colors - 1)).astype(int)
+                    next_idx = (color_idx + 1) % n_colors
+                    mix = (color_phase * (n_colors - 1)) % 1  # fractional part for interpolation
+                    rgb = palette[color_idx] * (1 - mix)[:, None] + palette[next_idx] * mix[:, None]
+                    # ---- Modulate brightness along wave ----
+                    wave = (np.sin(2 * np.pi * t / period + indices * 0.5) + 1) / 2
+                    rgb *= 0.3 + 0.7 * wave[:, None]
+                    # ---- Random staccato pops (solo notes) ----
+                    pops = np.random.rand(length) < 0.1
+                    rgb[pops] += 80
+                    # ---- White channel for ambient pop ----
+                    white = np.min(rgb, axis=1) * 0.3
+                    rgb -= white[:, None]
+                    # ---- Clip & convert ----
+                    rgb = np.clip(rgb, 0, 255).astype(np.uint8)
+                    white = np.clip(white, 0, 255).astype(np.uint8)
+                    # ---- Update pixels ----
+                    for i in range(length):
+                        r, g, b = rgb[i]
+                        w = white[i]
+                        self.pixels[start_idx + i] = (int(r), int(g), int(b), int(w))
+                self.pixels.show()
             await asyncio.sleep(wait)
