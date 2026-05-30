@@ -33,11 +33,6 @@ async def set_volume_async(percent: int):
     await proc.wait()
 
 
-def convert_rgb_to_rgbw(rgb: np.ndarray) -> np.ndarray:
-    assert len(rgb) % 4 == 0
-    return rgb.reshape(len(rgb) // 4 * 3, 4)
-
-
 def rainbow_array(n_pixels: int) -> np.ndarray:
     colors = np.zeros((n_pixels, 4), dtype=int)  # RGBW
     for i in range(n_pixels):
