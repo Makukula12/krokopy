@@ -370,7 +370,7 @@ class KrokoController:
 
     async def run(self) -> None:
         self._running = True
-        print("Kroko running...")
+        logger.info("Kroko running...")
         await asyncio.gather(self._poll_gpio(), self._poll_i2c())
 
     async def _poll_gpio(self) -> None:
@@ -390,6 +390,7 @@ class KrokoController:
                     await self.write_multi_to_display(["Choose a song:", self.current_song.stem], [1, 3])
                 else:
                     await self.write_line_to_display("Take picture :)", row=2)
+            await asyncio.sleep(0.01)
 
     async def _handle_button1(self) -> None:
         if self._mp3_process and self._mp3_process.returncode is None:
