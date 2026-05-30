@@ -19,10 +19,12 @@ dependencies = [
     "adafruit-blinka",
     "adafruit-circuitpython-neopixel",
     "adafruit-circuitpython-pca9685",
+    "fastapi",
     "numpy",
     "opencv-python",
     "picamera2",
     "rpi_ws281x",
+    "uvicorn",
 ]
 [dependency-groups]
 dev = [
