@@ -4,9 +4,9 @@ import logging
 
 import uvicorn
 
-from krokopy.api import app
-from krokopy.api.dependencies import set_controller
-from krokopy.controller import KrokoController
+from .api import app
+from .api.dependencies import set_controller
+from .controller import KrokoController
 
 
 async def main():
