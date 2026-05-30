@@ -802,3 +802,6 @@ class KrokoController:
                         self.pixels[start_idx + i] = (int(r), int(g), int(b), int(w))
                 self.pixels.show()
             await asyncio.sleep(wait)
+
+    async def test_api(self):
+        print("API request received")
