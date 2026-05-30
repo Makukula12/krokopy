@@ -1,10 +1,11 @@
 import asyncio
+import logging
 import signal
 
 from krokopy.controller import KrokoController
 
 
-def handle_sigterm(signum, frame):
+def handle_sigterm(signum, frame) -> None:
     print("SIGTERM received → simulating Ctrl+C")
     raise KeyboardInterrupt
 
@@ -12,9 +13,20 @@ def handle_sigterm(signum, frame):
 signal.signal(signal.SIGTERM, handle_sigterm)
 
 
-if __name__ == "__main__":
+async def main() -> None:
+    kroko = None
     try:
-        with KrokoController() as kroko:
-            asyncio.run(kroko.run())
-    except KeyboardInterrupt:
-        pass
+        kroko = KrokoController()
+        await kroko.startup()
+        await kroko.run()
+    finally:
+        if kroko is not None:
+            await kroko.shutdown()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    asyncio.run(main())

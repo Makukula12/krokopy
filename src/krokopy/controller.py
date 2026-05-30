@@ -1,5 +1,9 @@
+"""Module for all things GPIO and Pi interaction."""
+
 import asyncio
 import colorsys
+import contextlib
+import logging
 import time
 from pathlib import Path
 
@@ -17,6 +21,7 @@ from smbus2 import SMBus
 
 from .SSD1305 import SSD1305
 
+logger = logging.getLogger(__name__)
 
 async def set_volume_async(percent: int):
     percent = int(np.clip(percent, 0, 100))
@@ -80,7 +85,14 @@ class AsyncCamera:
 
 
 class KrokoController:
-    # All pins in actual GPIO, not pin position!
+    """
+    Class for controlling GPIOs and resulting system stuff.
+
+    Notes
+    -----
+    All pins in actual GPIO, not pin position!
+    """
+
     button1_pin = 13
     button2_pin = 26
     pixel_pin = board.D12
@@ -94,14 +106,20 @@ class KrokoController:
     servo_base_len = 72
     servo_max_angle = 45
 
-    def __init__(self, n_eye_r: int = 16, n_eye_l: int = 12, n_bowtie: int = 7, pixel_brightness: float = 0.2):
+    def __init__(
+        self,
+        n_eye_r: int = 16,
+        n_eye_l: int = 12,
+        n_bowtie: int = 7,
+        pixel_brightness: float = 0.2,
+    ) -> None:
         self.n_eye_r = n_eye_r
         self.n_eye_l = n_eye_l
         self.n_bowtie = n_bowtie
         self.n_pixels = self.n_eye_r + self.n_eye_l + self.n_bowtie
         self.n_eyes = self.n_eye_r + self.n_eye_l
         self.pixel_brightness = pixel_brightness
-        
+
         self._prev_button1 = False
         self._prev_button2 = False
         self._mp3_process = None
@@ -138,15 +156,15 @@ class KrokoController:
 
         self._running = False
 
-        asyncio.run(self._init_sequence())
+    async def startup(self) -> None:
+        """Start up the program using the full init sequence (Windows boot, Mario, etc.)."""
+        await self._init_sequence()
 
-    def __enter__(self):
-        return self
+    async def shutdown(self) -> None:
+        """Try to clean up on shutdown, including turning of LEDs and camera, clearing display and resetting servo."""
+        await self._cleanup_on_exit()
 
-    def __exit__(self, type, value, traceback) -> None:
-        asyncio.run(self._cleanup_on_exit())
-
-    async def _cleanup_on_exit(self):
+    async def _cleanup_on_exit(self) -> None:
         await self.set_pixels(np.zeros((self.n_pixels, 4), dtype=int))
         await self.write_line_to_display("")
         await self.set_servo_pos(0)
