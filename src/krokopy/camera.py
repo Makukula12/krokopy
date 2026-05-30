@@ -1,10 +1,14 @@
 """Module for async capturing of images."""
 
 import asyncio
+import contextlib
+import logging
 import time
 
 import cv2
 from picamera2 import Picamera2
+
+logger = logging.getLogger(__name__)
 
 
 class AsyncCamera:
@@ -17,17 +21,18 @@ class AsyncCamera:
 
     async def initialize(self) -> None:
         """Initialize the camera asynchronously."""
-        async with self._lock:
-            if self.running:
-                return
+        with contextlib.suppress(IndexError):
+            async with self._lock:
+                if self.running:
+                    return
 
-            self.picam2 = await asyncio.to_thread(Picamera2)
-            await asyncio.to_thread(
-                self.picam2.configure,
-                self.picam2.create_still_configuration(),
-            )
-            await asyncio.to_thread(self.picam2.start)
-            self.running = True
+                self.picam2 = await asyncio.to_thread(Picamera2)
+                await asyncio.to_thread(
+                    self.picam2.configure,
+                    self.picam2.create_still_configuration(),
+                )
+                await asyncio.to_thread(self.picam2.start)
+                self.running = True
 
     async def capture_image(self, filename: str | None = None) -> str:
         """Capture an image asynchronously."""
