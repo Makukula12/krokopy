@@ -1,18 +1,10 @@
 from fastapi import FastAPI
 
-from krokopy.api.routers import (
-    # camera,
-    # music,
-    # servo,
-    system,
-)
+from .routers.system import router as system_router
 
 app = FastAPI(
     title="Kroko API",
-    version="1.0.0",
+    version="0.1.0",
 )
 
-app.include_router(system.router)
-# app.include_router(camera.router)
-# app.include_router(servo.router)
-# app.include_router(music.router)
+app.include_router(system_router, prefix="/api")
