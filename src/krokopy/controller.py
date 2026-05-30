@@ -293,7 +293,8 @@ class KrokoController:
         for i, path in enumerate(self.music_list):
             if adc_value < (i + 1) * self.adc_spacing:
                 return path
-        print("Weird")
+        error_message = "Skipping all song options should not be possible"
+        raise RuntimeError(error_message)
 
     async def set_pixels(self, colors: np.ndarray) -> None:
         """Set the NeoPixels to the provided RGBW colors."""
