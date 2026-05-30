@@ -9,7 +9,6 @@ from pathlib import Path
 
 import board
 import busio
-import cv2
 import neopixel
 import numpy as np
 from adafruit_pca9685 import PCA9685
@@ -19,6 +18,7 @@ from rainbowio import colorwheel
 from RPi import GPIO
 from smbus2 import SMBus
 
+from .camera import AsyncCamera
 from .SSD1305 import SSD1305
 
 logger = logging.getLogger(__name__)
@@ -48,40 +48,6 @@ def rainbow_array(n_pixels: int) -> np.ndarray:
         colors[i, 2] = int(b * 255)
         colors[i, 3] = 0  # white channel off (or tweak if you want)
     return colors
-
-
-class AsyncCamera:
-    def __init__(self):
-        self.picam2 = None
-        self.running = False
-
-    async def initialize(self):
-        """Initialize the camera asynchronously."""
-        # Run the blocking initialization in a thread
-        self.picam2 = await asyncio.to_thread(Picamera2)
-        await asyncio.to_thread(self.picam2.configure, self.picam2.create_still_configuration())
-        await asyncio.to_thread(self.picam2.start)
-        self.running = True
-
-    async def capture_image(self, filename=None):
-        """Capture an image asynchronously."""
-        if not self.running:
-            raise RuntimeError("Camera not initialized")
-
-        # Capture in a thread to avoid blocking
-        frame = await asyncio.to_thread(self.picam2.capture_array)
-        frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-        frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
-        if filename is None:
-            filename = f"/home/techo/images/image_{int(time.time())}.jpg"
-        await asyncio.to_thread(cv2.imwrite, filename, frame)
-        return filename
-
-    async def stop(self):
-        """Stop the camera."""
-        if self.picam2:
-            await asyncio.to_thread(self.picam2.stop)
-            self.running = False
 
 
 class KrokoController:
