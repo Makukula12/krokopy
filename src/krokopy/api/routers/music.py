@@ -1,6 +1,6 @@
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from krokopy.api.dependencies import get_controller
 from krokopy.api.models import Song
@@ -30,7 +30,13 @@ async def play_music(
     song: Song,
 ) -> dict[str, str]:
     """Start a song."""
-    await controller.api_play_song(song.song, song.message)
+    try:
+        await controller.api_play_song(song.song, song.message)
+    except FileNotFoundError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Song '{song.song}' not found",
+        ) from e
     return {"status": "ok", "message": song.message}
 
 
