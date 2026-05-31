@@ -395,7 +395,10 @@ class KrokoController:
     async def _poll_gpio(self) -> None:
         while self._running:
             if self.flank1:
-                asyncio.create_task(self._handle_button1())
+                if isinstance(self.current_song, Path):
+                    asyncio.create_task(self._play_music(self.current_song))
+                else:
+                    asyncio.create_task(self.take_picture())
             if self.flank2:
                 asyncio.create_task(self._handle_button2())
             await asyncio.sleep(0.01)  # 10ms polling
@@ -411,28 +414,44 @@ class KrokoController:
                     await self.write_line_to_display("Take picture :)", row=2)
             await asyncio.sleep(0.01)
 
-    async def _handle_button1(self) -> None:
+    @property
+    def music_playing(self) -> bool:
+        return self._mp3_process and self._mp3_process.returncode is None
+
+    async def stop_song(self) -> None:
         async with self._music_lock:
-            if self._mp3_process and self._mp3_process.returncode is None:
-                self._mp3_process.terminate()
-                await self._mp3_process.wait()
-            elif isinstance(self.current_song, Path):
-                self._pixel_task = asyncio.create_task(self.lights_for_music(self.current_song.stem))
-                self._mp3_process = await asyncio.create_subprocess_exec(
-                    "mpg123",
-                    str(self.current_song),
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                await self.write_multi_to_display(["Now playing:", self.current_song.stem], [1, 3])
-                await self._mp3_process.wait()
-                if not self._pixel_task.done():
-                    self._pixel_task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await self._pixel_task
-                await self.set_pixels(16 * np.ones((self.n_pixels, 4), dtype=int))
-            else:
-                await self.take_picture()
+            self._mp3_process.terminate()
+        await self._mp3_process.wait()
+        if not self._pixel_task.done():
+            self._pixel_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._pixel_task
+        await self.set_pixels(16 * np.ones((self.n_pixels, 4), dtype=int))
+
+    async def _play_music(self, song_path: Path, *, button_press: bool = True) -> None:
+        if self.music_playing:
+            await self.stop_song()
+            if button_press:
+                return
+        self._pixel_task = asyncio.create_task(self.lights_for_music(song_path.stem))
+        # self._pixel_task = asyncio.create_task(
+        #     lights_for_music(
+        #         song_path.stem,
+        #         self.pixels,
+        #         self.n_eye_l,
+        #         self.n_eye_r,
+        #         self.n_bowtie,
+        #         self._pixel_lock,
+        #     ),
+        # )
+        async with self._music_lock:
+            self._mp3_process = await asyncio.create_subprocess_exec(
+                "mpg123",
+                str(song_path),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        await self.write_multi_to_display(["Now playing:", song_path.stem], [1, 3])
 
     async def take_picture(self) -> None:
         if not self.camera.running:
@@ -492,23 +511,6 @@ class KrokoController:
                     for i in range(self.n_pixels):
                         self.pixels[i] = tuple(colors[i])
                     self.pixels.show()
-                await asyncio.sleep(wait)
-
-    async def rainbow_cycle1(self, wait: float = 0.01, beat: float = 0.0) -> None:
-        t0 = time.time()
-        n = 0
-        while True:
-            for color in range(255):
-                async with self._pixel_lock:
-                    for pixel in range(self.n_pixels):
-                        pixel_index = (pixel * 256 // self.n_pixels) + color * 5
-                        self.pixels[pixel] = colorwheel(pixel_index & 255)
-                        if beat and n:
-                            self.pixels[pixel] = 0
-                    self.pixels.show()
-                if beat and time.time() - t0 >= beat:
-                    n = 1 - n
-                    t0 = time.time()
                 await asyncio.sleep(wait)
 
     async def _jeopardy_eyes(self, wait: float = 0.45) -> None:
@@ -811,6 +813,15 @@ class KrokoController:
                 self.pixels.show()
             await asyncio.sleep(wait)
 
-    async def test_api(self) -> None:
+    @staticmethod
+    async def test_api() -> None:
         """Simple test function for API."""
         logger.info("API request received")
+
+    async def api_play_song(self, song: str | None = None, message: str | None = None) -> None:
+        song_path = self.current_song if not song else (self.music_folder / song).with_suffix(".mp3")
+        if not song_path.exists():
+            raise FileNotFoundError
+        await self._play_music(song_path, button_press=False)
+        if message:
+            await self.write_line_to_display(text=message, row=2)
