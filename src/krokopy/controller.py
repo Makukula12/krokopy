@@ -1,4 +1,5 @@
 """Module for all things GPIO and Pi interaction."""
+# TODO: Move to pixel/light stuff in pixel_routines. This still has some error and needs to be debugged first.
 
 import asyncio
 import colorsys
