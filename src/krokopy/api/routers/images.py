@@ -1,9 +1,11 @@
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, Response
 
 import krokopy.utils as kroko_utils
+from krokopy.api.dependencies import get_controller
+from krokopy.controller import KrokoController
 
 router = APIRouter(prefix="/images", tags=["images"])
 
@@ -49,3 +51,10 @@ async def get_random_image() -> Response:
     if imagepath is None:
         raise HTTPException(status_code=404, detail="No image found")
     return FileResponse(imagepath, media_type="image/jpeg")
+
+
+@router.get("/take-picture")
+async def take_picture(controller: Annotated[KrokoController, Depends(get_controller)]) -> dict[str, str]:
+    """Take an image and save to SD."""
+    await controller.take_picture()
+    return {"status": "ok"}
