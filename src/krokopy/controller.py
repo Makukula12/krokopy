@@ -14,11 +14,11 @@ import neopixel
 import numpy as np
 from adafruit_pca9685 import PCA9685, PWMChannel
 from PIL import Image, ImageDraw, ImageFont
-from rainbowio import colorwheel
 from RPi import GPIO
 from smbus2 import SMBus
 
 from .camera import AsyncCamera
+from .pixel_routines import lights_for_music
 from .SSD1305 import SSD1305
 
 logger = logging.getLogger(__name__)
@@ -402,6 +402,8 @@ class KrokoController:
                     asyncio.create_task(self.take_picture())
             if self.flank2:
                 asyncio.create_task(self._handle_button2())
+            if not self.music_playing:
+                await self._reset_pixels()
             await asyncio.sleep(0.01)  # 10ms polling
 
     async def _poll_i2c(self) -> None:
@@ -419,32 +421,34 @@ class KrokoController:
     def music_playing(self) -> bool:
         return self._mp3_process and self._mp3_process.returncode is None
 
-    async def stop_song(self) -> None:
-        async with self._music_lock:
-            self._mp3_process.terminate()
-        await self._mp3_process.wait()
-        if not self._pixel_task.done():
+    async def _reset_pixels(self):
+        if self._pixel_task and not self._pixel_task.done():
             self._pixel_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._pixel_task
         await self.set_pixels(16 * np.ones((self.n_pixels, 4), dtype=int))
+
+    async def stop_song(self) -> None:
+        async with self._music_lock:
+            self._mp3_process.terminate()
+        await self._mp3_process.wait()
 
     async def _play_music(self, song_path: Path, *, button_press: bool = True) -> None:
         if self.music_playing:
             await self.stop_song()
             if button_press:
                 return
-        self._pixel_task = asyncio.create_task(self.lights_for_music(song_path.stem))
-        # self._pixel_task = asyncio.create_task(
-        #     lights_for_music(
-        #         song_path.stem,
-        #         self.pixels,
-        #         self.n_eye_l,
-        #         self.n_eye_r,
-        #         self.n_bowtie,
-        #         self._pixel_lock,
-        #     ),
-        # )
+        # self._pixel_task = asyncio.create_task(self.lights_for_music(song_path.stem))
+        self._pixel_task = asyncio.create_task(
+            lights_for_music(
+                song_path.stem,
+                self.pixels,
+                self.n_eye_l,
+                self.n_eye_r,
+                self.n_bowtie,
+                self._pixel_lock,
+            ),
+        )
         async with self._music_lock:
             self._mp3_process = await asyncio.create_subprocess_exec(
                 "mpg123",
@@ -466,353 +470,6 @@ class KrokoController:
                 await self._servo_task
         else:
             self._servo_task = asyncio.create_task(self.drive_servo_rounds(5))
-
-    async def lights_for_music(self, song_name: str) -> None:
-        song = song_name.lower()
-        if "epic" in song:
-            await self.rainbow_cycle()
-        elif "jeopardy" in song:
-            await self._jeopardy_eyes()
-        elif "pedro" in song:
-            await self._pedro()
-        elif "shooting" in song:
-            await self.rainbow_cycle(0.02)
-        elif "trololo" in song:
-            await self._trololo()
-        elif "wii" in song:
-            await self._ocean_wave_rgbw()
-        elif "street" in song:
-            await self._disco_lightshow()
-        elif "snap" in song:
-            await self._snap1()
-        elif "bond" in song:
-            await self._bond_lightshow()
-        elif "mario" in song:
-            await self._super_mario_lightshow()
-        elif "pinky" in song:
-            await self._pinky_lightshow()
-        elif "cantina" in song:
-            await self._cantina_lightshow()
-
-    async def rainbow_cycle(self, wait: float = 0.01) -> None:
-        pixel_indices = np.arange(self.n_pixels)
-        while True:
-            for color in range(255):
-                idx = (pixel_indices * 256 // self.n_pixels) + color * 5
-                idx = idx & 255
-
-                packed = np.array([colorwheel(int(i)) for i in idx], dtype=np.uint32)
-                r = (packed >> 16) & 0xFF
-                g = (packed >> 8) & 0xFF
-                b = packed & 0xFF
-
-                colors = np.stack((r, g, b), axis=1).astype(np.float32)
-                colors = colors.astype(np.uint8)
-                async with self._pixel_lock:
-                    for i in range(self.n_pixels):
-                        self.pixels[i] = tuple(colors[i])
-                    self.pixels.show()
-                await asyncio.sleep(wait)
-
-    async def _jeopardy_eyes(self, wait: float = 0.45) -> None:
-        colors = np.zeros((self.n_pixels, 4), dtype=int)
-        r_array = np.zeros((self.n_bowtie, 4), dtype=int)
-        r_array[0, 0] = 255
-
-        await asyncio.sleep(1.2)
-        t0 = time.time()
-        trigger_flag = True
-        trigger_flag_2 = True
-        n = 0
-        while True:
-            colors[self.n_eyes :] = r_array
-            await self.set_pixels(colors)
-            await asyncio.sleep(wait)
-            r_array = np.roll(r_array, 1, axis=0)
-            if trigger_flag and n % 7 == 6:
-                r_array = np.roll(r_array, 1, axis=0)
-                n = 0
-            if trigger_flag and time.time() - t0 >= 7.0:
-                trigger_flag = False
-                r_array[int(np.argmax(r_array) + self.n_bowtie // 2) % self.n_bowtie, 1] = 255
-            if trigger_flag_2 and time.time() - t0 >= 14.5:
-                trigger_flag_2 = False
-                r_array *= 0
-                r_array[::4, 0] = 128
-                r_array[1::4, 1] = 128
-                r_array[2::4, 2] = 128
-                r_array[3::4, 3] = 128
-            n += 1
-
-    async def _pedro(self, wait: float = 0.19) -> None:
-        colors = np.zeros((self.n_pixels, 4), dtype=int)
-        for i in range(4):
-            colors[i::4, i] = 128
-        colors_2 = colors.copy()
-        t0 = time.time()
-        flag = True
-        n = 0
-        while True:
-            colors[n % 2 :: 2] = 0
-            colors[(n + 1) % 2 :: 2] = colors_2[(n + 1) % 2 :: 2]
-            if time.time() - t0 >= 13.3:
-                if flag:
-                    colors_2 = rainbow_array(self.n_pixels)
-                    flag = False
-                colors_2 = np.roll(colors_2, 2, axis=0)
-                colors[n % 2 :: 2, 3] = 0 if n % 2 else 32
-            await self.set_pixels(colors)
-            await asyncio.sleep(wait)
-            n += 1
-
-    async def _trololo(self, wait: float = 0.01, period: float = 2.5) -> None:
-        start = time.perf_counter()
-        t0 = time.perf_counter()
-        base_color = np.array([255, 240, 0], dtype=np.float32)
-        bowtie = np.zeros((self.n_bowtie, 4), dtype=int)
-        bowtie[::2, 0] = 128
-        bowtie[1::2, 2] = 128
-
-        n = 0
-        while True:
-            t = time.perf_counter() - start
-            wave = (np.sin(2 * np.pi * t / period) + 1) / 2
-            brightness = 0.1 + 0.9 * wave
-            color = (base_color * brightness).astype(np.uint8)
-            async with self._pixel_lock:
-                for i in range(self.n_eyes):
-                    self.pixels[i] = tuple(color)
-                for i in range(self.n_bowtie):
-                    self.pixels[self.n_eyes + i] = bowtie[i] * (i % 2 == n)
-                self.pixels.show()
-            if time.perf_counter() - t0 >= period / 4:
-                n = 1 - n
-                t0 = time.perf_counter()
-            await asyncio.sleep(wait)
-
-    async def _ocean_wave_rgbw(self, wait: float = 0.01, period: float = 4.0) -> None:
-        start = time.perf_counter()
-        pixel_indices = np.arange(self.n_pixels)
-
-        purple = np.array([120, 0, 180], dtype=np.float32)
-        teal = np.array([0, 140, 120], dtype=np.float32)
-        while True:
-            t = time.perf_counter() - start
-
-            phase = 2 * np.pi * t / period + pixel_indices * 0.3
-            mix = (np.sin(phase) + 1) / 2
-
-            rgb = purple * (1 - mix[:, None]) + teal * mix[:, None]
-            brightness = 0.3 + 0.7 * ((np.sin(2 * np.pi * t / period) + 1) / 2)
-            rgb *= brightness
-
-            white = np.min(rgb, axis=1) * 0.5  # tune this factor
-            rgb -= white[:, None]
-
-            rgb = rgb.clip(0, 255).astype(np.uint8)
-            white = white.clip(0, 255).astype(np.uint8)
-
-            async with self._pixel_lock:
-                for i in range(self.n_pixels):
-                    r, g, b = rgb[i]
-                    w = white[i]
-                    self.pixels[i] = (int(r), int(g), int(b), int(w))
-                self.pixels.show()
-            await asyncio.sleep(wait)
-
-    async def _disco_lightshow(self, wait: float = 0.01, period: float = 1.1, bpm: float = 108.0) -> None:
-        start = time.perf_counter()
-        pixel_indices = np.arange(self.n_pixels)
-        # Base colors
-        purple = np.array([180, 0, 255], dtype=np.float32)
-        teal = np.array([0, 200, 180], dtype=np.float32)
-
-        beat_period = 60 / bpm
-        while True:
-            t = time.perf_counter() - start
-
-            phase = 2 * np.pi * t / period + pixel_indices * 0.3
-            mix = (np.sin(phase) + 1) / 2  # 0 → 1
-            rgb = purple * (1 - mix[:, None]) + teal * mix[:, None]
-
-            white = np.min(rgb, axis=1) * 0.5
-            rgb -= white[:, None]
-
-            beat_wave = (np.sin(2 * np.pi * t / beat_period) + 1) / 2  # 0 → 1
-            brightness = 0.2 + 0.8 * beat_wave  # 40% → 100%
-            rgb *= brightness
-            white *= brightness
-
-            rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-            white = np.clip(white, 0, 255).astype(np.uint8)
-
-            async with self._pixel_lock:
-                for i in range(self.n_pixels):
-                    r, g, b = rgb[i]
-                    w = white[i]
-                    self.pixels[i] = (int(r), int(g), int(b), int(w))
-                self.pixels.show()
-            await asyncio.sleep(wait)
-
-    async def _snap1(self) -> None:
-        colors = np.zeros((self.n_pixels, 4), dtype=int)
-        colors[:, 0] = 64
-        await self.set_pixels(colors)
-
-    async def _bond_lightshow(self, wait: float = 0.02, wave_period: float = 2.0, bpm: float = 140.0) -> None:
-        start = time.perf_counter()
-        pixel_indices = np.arange(self.n_pixels)
-
-        deep_red = np.array([130, 0, 50], dtype=np.float32)
-        midnight_blue = np.array([0, 0, 120], dtype=np.float32)
-        shadow_purple = np.array([80, 0, 100], dtype=np.float32)
-
-        beat_period = 60 / bpm
-        while True:
-            t = time.perf_counter() - start
-
-            phase = 2 * np.pi * t / wave_period + pixel_indices * 0.2
-            mix = (np.sin(phase) + 1) / 2  # 0 → 1
-            rgb = midnight_blue * (1 - mix[:, None]) + shadow_purple * mix[:, None]
-
-            beat_wave = (np.sin(2 * np.pi * t / beat_period) + 1) / 2
-            flash_mask = beat_wave > 0.9  # quick staccato flashes
-            rgb[flash_mask] = deep_red  # override color for flash
-
-            white = np.min(rgb, axis=1) * 0.4
-            rgb -= white[:, None]
-
-            rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-            white = np.clip(white, 0, 255).astype(np.uint8)
-
-            async with self._pixel_lock:
-                for i in range(self.n_pixels):
-                    r, g, b = rgb[i]
-                    w = white[i]
-                    self.pixels[i] = (int(r), int(g), int(b), int(w))
-                self.pixels.show()
-            await asyncio.sleep(wait)
-
-    async def _super_mario_lightshow(self, wait: float = 0.02, bpm: float = 160.0) -> None:
-        start = time.perf_counter()
-        pixel_indices = np.arange(self.n_pixels)
-
-        beat_period = 60 / bpm
-        while True:
-            t = time.perf_counter() - start
-
-            phase = 2 * np.pi * t / (beat_period * 2) + pixel_indices * 0.4
-            color_indices = ((np.sin(phase) + 1) / 2 * 255).astype(int)
-            colors = np.array([colorwheel(c % 255) for c in color_indices], dtype=np.uint32)
-
-            r = ((colors >> 16) & 0xFF).astype(np.float32)
-            g = ((colors >> 8) & 0xFF).astype(np.float32)
-            b = (colors & 0xFF).astype(np.float32)
-            rgb = np.stack([r, g, b], axis=1)
-
-            twinkle = np.random.rand(self.n_pixels) < 0.05  # 5% chance per pixel
-            rgb[twinkle] += 50  # brighten twinkle pixels
-
-            rgb = np.clip(rgb, 0, 255)
-            white = np.min(rgb, axis=1) * 0.3
-            rgb -= white[:, None]
-            rgb = rgb.astype(np.uint8)
-            white = white.astype(np.uint8)
-
-            async with self._pixel_lock:
-                for i in range(self.n_pixels):
-                    r, g, b = rgb[i]
-                    w = white[i]
-                    self.pixels[i] = (int(r), int(g), int(b), int(w))
-                self.pixels.show()
-            await asyncio.sleep(wait)
-
-    async def _pinky_lightshow(self, wait: float = 0.02, period: float = 2.0) -> None:
-        start = time.perf_counter()
-        pixel_indices = np.arange(self.n_pixels)
-
-        brain_color = np.array([50, 0, 120], dtype=np.float32)  # Dark purple
-        pinky_colors = [
-            np.array([255, 105, 180], dtype=np.float32),  # Hot pink
-            np.array([255, 255, 0], dtype=np.float32),  # Yellow
-            np.array([0, 255, 255], dtype=np.float32),
-        ]  # Cyan
-
-        while True:
-            t = time.perf_counter() - start
-            cycle = int(t / period) % 2  # alternate every `period` seconds
-            if cycle == 0:
-                phase = 2 * np.pi * t / (period * 2) + pixel_indices * 0.2
-                mix = (np.sin(phase) + 1) / 2
-                rgb = brain_color * (1 - mix[:, None]) + np.array([0, 0, 80]) * mix[:, None]  # subtle dark sweep
-            else:
-                indices = ((np.sin(2 * np.pi * t * 3 + pixel_indices * 0.5) + 1) / 2 * 255).astype(int)
-                colors = np.array([colorwheel(i % 255) for i in indices], dtype=np.uint32)
-                r = ((colors >> 16) & 0xFF).astype(np.float32)
-                g = ((colors >> 8) & 0xFF).astype(np.float32)
-                b = (colors & 0xFF).astype(np.float32)
-                rgb = np.stack([r, g, b], axis=1)
-
-                mask = np.random.rand(self.n_pixels) < 0.3
-                for i, m in enumerate(mask):
-                    if m:
-                        rgb[i] = pinky_colors[np.random.randint(0, len(pinky_colors))]
-            white = np.min(rgb, axis=1) * 0.4
-            rgb -= white[:, None]
-            rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-            white = np.clip(white, 0, 255).astype(np.uint8)
-            async with self._pixel_lock:
-                for i in range(self.n_pixels):
-                    r, g, b = rgb[i]
-                    w = white[i]
-                    self.pixels[i] = (int(r), int(g), int(b), int(w))
-                self.pixels.show()
-            await asyncio.sleep(wait)
-
-    async def _cantina_lightshow(self, wait: float = 0.02, period: float = 1.0) -> None:
-        start = time.perf_counter()
-        segments = [
-            ("eye_r", self.n_eye_r, np.array([[0, 50, 150], [0, 150, 100], [50, 0, 150]], dtype=np.float32)),
-            ("eye_l", self.n_eye_l, np.array([[200, 0, 0], [220, 50, 20], [180, 20, 0]], dtype=np.float32)),
-            ("bowtie", self.n_bowtie, np.array([[200, 100, 0], [180, 150, 0], [220, 80, 0]], dtype=np.float32)),
-        ]
-        start_idx = 0
-        segment_info = []
-        for _, length, palette in segments:
-            segment_info.append((start_idx, length, palette))
-            start_idx += length
-        while True:
-            t = time.perf_counter() - start
-            async with self._pixel_lock:
-                for start_idx, length, palette in segment_info:
-                    indices = np.arange(length)
-                    # ---- Smooth oscillation between palette colors ----
-                    n_colors = palette.shape[0]
-                    color_phase = (np.sin(2 * np.pi * t / period + indices * 0.2) + 1) / 2  # 0 → 1
-                    # Interpolate between adjacent colors in the palette
-                    color_idx = (color_phase * (n_colors - 1)).astype(int)
-                    next_idx = (color_idx + 1) % n_colors
-                    mix = (color_phase * (n_colors - 1)) % 1  # fractional part for interpolation
-                    rgb = palette[color_idx] * (1 - mix)[:, None] + palette[next_idx] * mix[:, None]
-                    # ---- Modulate brightness along wave ----
-                    wave = (np.sin(2 * np.pi * t / period + indices * 0.5) + 1) / 2
-                    rgb *= 0.3 + 0.7 * wave[:, None]
-                    # ---- Random staccato pops (solo notes) ----
-                    pops = np.random.rand(length) < 0.1
-                    rgb[pops] += 80
-                    # ---- White channel for ambient pop ----
-                    white = np.min(rgb, axis=1) * 0.3
-                    rgb -= white[:, None]
-                    # ---- Clip & convert ----
-                    rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-                    white = np.clip(white, 0, 255).astype(np.uint8)
-                    # ---- Update pixels ----
-                    for i in range(length):
-                        r, g, b = rgb[i]
-                        w = white[i]
-                        self.pixels[start_idx + i] = (int(r), int(g), int(b), int(w))
-                self.pixels.show()
-            await asyncio.sleep(wait)
 
     @staticmethod
     async def test_api() -> None:
