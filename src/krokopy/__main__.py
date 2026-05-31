@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import contextlib
 import logging
@@ -9,9 +10,18 @@ from .api.dependencies import set_controller
 from .controller import KrokoController
 
 
-async def main():
+def _config_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="krokopy", description="Krokopy CLI")
+    parser.add_argument("--skip-long-init", action="store_true", help="Skip the initial controller routine")
+    return parser
+
+
+async def main() -> None:
+    """Start Kroko controller and API server."""
+    parser = _config_parser()
+
     kroko = KrokoController()
-    await kroko.startup(skip_long_init=True)
+    await kroko.startup(skip_long_init=parser.parse_args().skip_long_init)
     set_controller(kroko)
     controller_task = asyncio.create_task(kroko.run())
     server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=8000, log_level="info"))
