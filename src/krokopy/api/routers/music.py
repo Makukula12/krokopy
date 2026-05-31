@@ -1,9 +1,9 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from krokopy.api.dependencies import get_controller
+from krokopy.api.models import Song
 from krokopy.controller import KrokoController
 
 router = APIRouter(prefix="/music", tags=["music"])
@@ -24,18 +24,12 @@ async def list_music(controller: Annotated[KrokoController, Depends(get_controll
     }
 
 
-class Song(BaseModel):
-    song: str
-    message: str = ""
-
-
 @router.post("/play")
 async def play_music(
     controller: Annotated[KrokoController, Depends(get_controller)],
     song: Song,
 ) -> dict[str, str]:
     """Start a song."""
-    print(song)
     await controller.api_play_song(song.song, song.message)
     return {"status": "ok", "message": song.message}
 
