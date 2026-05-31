@@ -1,13 +1,9 @@
 import argparse
-import asyncio
-import contextlib
 import logging
 
 import uvicorn
 
-from .api import app
-from .api.dependencies import set_controller
-from .controller import KrokoController
+from .api.app import create_app
 
 
 def _config_parser() -> argparse.ArgumentParser:
@@ -16,27 +12,16 @@ def _config_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def main() -> None:
+def main() -> None:
     """Start Kroko controller and API server."""
     parser = _config_parser()
+    args = parser.parse_args()
 
-    kroko = KrokoController()
-    await kroko.startup(skip_long_init=parser.parse_args().skip_long_init)
-    set_controller(kroko)
-    controller_task = asyncio.create_task(kroko.run())
-    server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=8000, log_level="info"))
-    api_task = asyncio.create_task(server.serve())
+    app = create_app(skip_long_init=args.skip_long_init)
 
-    try:
-        await asyncio.gather(controller_task, api_task)
-    finally:
-        controller_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await controller_task
-        await kroko.shutdown()
+    uvicorn.run(app, host="0.0.0.0", port=8000)
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-
-    asyncio.run(main())
+    main()
