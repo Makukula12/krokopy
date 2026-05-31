@@ -1,7 +1,0 @@
-adafruit-blinka
-adafruit-circuitpython-neopixel
-adafruit-circuitpython-pca9685
-numpy
-opencv-python
-picamera2
-rpi_ws281x
